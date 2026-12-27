@@ -7,56 +7,101 @@ mod tests {
     use gitlance::test_utils::*;
     use tempfile::TempDir;
 
-    /// Builds and runs the binary with the given arguments, returning the raw
-    /// process output. Any argument can be omitted (None) to test error cases.
-    fn run(
-        check: Option<&str>,
-        repo_path: Option<&str>,
-        base: Option<&str>,
-        head: Option<&str>,
-        message_file: Option<&str>,
+    /// Runner that runs the binary with the given arguments.
+    struct Runner<'a> {
+        check: Option<&'a str>,
+        repo_path: Option<&'a str>,
+        base: Option<&'a str>,
+        head: Option<&'a str>,
+        message_file: Option<&'a str>,
         not_on_remotes: bool,
-    ) -> std::process::Output {
-        use assert_cmd::Command;
-
-        let mut cmd = Command::cargo_bin("gitlance").expect("Failed to find binary");
-
-        if let Some(c) = check {
-            cmd.arg(c);
-        }
-
-        if let Some(path) = repo_path {
-            cmd.args(["--repo", path]);
-        }
-
-        if let Some(r) = base {
-            cmd.args(["--base", r]);
-        }
-        if let Some(r) = head {
-            cmd.args(["--head", r]);
-        }
-        if let Some(f) = message_file {
-            cmd.args(["--message-file", f]);
-        }
-        if not_on_remotes {
-            cmd.arg("--not-on-remotes");
-        }
-
-        cmd.output().expect("Failed to run binary")
     }
 
-    /// Runs the binary and reports whether it exited successfully.
-    /// Arguments can be omitted (None) to test error cases.
-    fn run_check(
-        check: Option<&str>,
-        repo_path: Option<&str>,
-        base: Option<&str>,
-        head: Option<&str>,
-        message_file: Option<&str>,
-    ) -> bool {
-        run(check, repo_path, base, head, message_file, false)
-            .status
-            .success()
+    impl<'a> Runner<'a> {
+        fn new() -> Self {
+            Self {
+                check: None,
+                repo_path: None,
+                base: None,
+                head: None,
+                message_file: None,
+                not_on_remotes: false,
+            }
+        }
+
+        fn check(mut self, value: &'a str) -> Self {
+            self.check = Some(value);
+            self
+        }
+
+        fn repo_path(mut self, value: &'a str) -> Self {
+            self.repo_path = Some(value);
+            self
+        }
+
+        fn base(mut self, value: &'a str) -> Self {
+            self.base = Some(value);
+            self
+        }
+
+        fn head(mut self, value: &'a str) -> Self {
+            self.head = Some(value);
+            self
+        }
+
+        fn message_file(mut self, value: &'a str) -> Self {
+            self.message_file = Some(value);
+            self
+        }
+
+        fn not_on_remotes(mut self) -> Self {
+            self.not_on_remotes = true;
+            self
+        }
+
+        /// Runs the binary and returns the raw process output.
+        fn run(self) -> std::process::Output {
+            use assert_cmd::Command;
+
+            let Self {
+                check,
+                repo_path,
+                base,
+                head,
+                message_file,
+                not_on_remotes,
+            } = self;
+
+            let mut cmd = Command::cargo_bin("gitlance").expect("Failed to find binary");
+
+            if let Some(c) = check {
+                cmd.arg(c);
+            }
+
+            if let Some(path) = repo_path {
+                cmd.args(["--repo", path]);
+            }
+
+            if let Some(r) = base {
+                cmd.args(["--base", r]);
+            }
+            if let Some(r) = head {
+                cmd.args(["--head", r]);
+            }
+            if let Some(f) = message_file {
+                cmd.args(["--message-file", f]);
+            }
+            if not_on_remotes {
+                cmd.arg("--not-on-remotes");
+            }
+
+            cmd.output().expect("Failed to run binary")
+        }
+
+        /// Runs the binary and reports whether it exited successfully.
+        fn run_check(self) -> bool {
+            self.run().status.success()
+        }
     }
 
     // ===== All Checks Tests =====
@@ -74,15 +119,13 @@ mod tests {
         let base_sha = create_commit(&repo_path, "initial");
         let message = "feat: add feature\n\nSigned-off-by: Test User <test@example.com>";
         let sha1 = create_commit(&repo_path, message);
-
         assert!(
-            run_check(
-                Some("all"),
-                Some(&repo_path),
-                Some(&base_sha),
-                Some(&sha1),
-                None
-            ),
+            Runner::new()
+                .check("all")
+                .repo_path(&repo_path)
+                .base(&base_sha)
+                .head(&sha1)
+                .run_check(),
             "Expected all checks to pass"
         );
     }
@@ -102,13 +145,12 @@ mod tests {
         let sha1 = create_commit(&repo_path, "feat: add feature");
 
         assert!(
-            !run_check(
-                Some("all"),
-                Some(&repo_path),
-                Some(&base_sha),
-                Some(&sha1),
-                None
-            ),
+            !Runner::new()
+                .check("all")
+                .repo_path(&repo_path)
+                .base(&base_sha)
+                .head(&sha1)
+                .run_check(),
             "Expected all checks to fail when one check fails"
         );
     }
@@ -127,7 +169,10 @@ mod tests {
         let _ = create_commit(&repo_path, "initial");
 
         assert!(
-            !run_check(None, Some(&repo_path), None, Some("abc123"), None),
+            !Runner::new()
+                .repo_path(&repo_path)
+                .head("abc123")
+                .run_check(),
             "Expected check to fail without base ref"
         );
     }
@@ -144,7 +189,10 @@ mod tests {
         let _ = create_commit(&repo_path, "initial");
 
         assert!(
-            !run_check(None, Some(&repo_path), Some("abc123"), None, None),
+            !Runner::new()
+                .repo_path(&repo_path)
+                .base("abc123")
+                .run_check(),
             "Expected check to fail without head ref"
         );
     }
@@ -161,7 +209,11 @@ mod tests {
         let base = create_commit(&repo_path, "initial");
 
         assert!(
-            !run_check(None, Some(&repo_path), Some(&base), Some("invalid"), None),
+            !Runner::new()
+                .repo_path(&repo_path)
+                .base(&base)
+                .head("invalid")
+                .run_check(),
             "Expected check to fail with invalid ref"
         );
     }
@@ -182,7 +234,11 @@ mod tests {
 
         // Run without explicit subcommand - should still succeed with default "all"
         assert!(
-            run_check(None, Some(&repo_path), Some(&base_sha), Some(&sha1), None),
+            Runner::new()
+                .repo_path(&repo_path)
+                .base(&base_sha)
+                .head(&sha1)
+                .run_check(),
             "Expected default to 'all' checks"
         );
     }
@@ -203,13 +259,12 @@ mod tests {
         let sha1 = create_commit(&repo_path, "feat: normal commit");
 
         assert!(
-            run_check(
-                Some("wip-fixup"),
-                Some(&repo_path),
-                Some(&base_sha),
-                Some(&sha1),
-                None
-            ),
+            Runner::new()
+                .check("wip-fixup")
+                .repo_path(&repo_path)
+                .base(&base_sha)
+                .head(&sha1)
+                .run_check(),
             "Expected wip-fixup check to pass for normal commit"
         );
     }
@@ -229,13 +284,12 @@ mod tests {
         let sha1 = create_commit(&repo_path, message);
 
         assert!(
-            run_check(
-                Some("signed-off-by"),
-                Some(&repo_path),
-                Some(&base_sha),
-                Some(&sha1),
-                None,
-            ),
+            Runner::new()
+                .check("signed-off-by")
+                .repo_path(&repo_path)
+                .base(&base_sha)
+                .head(&sha1)
+                .run_check(),
             "Expected signed-off-by check to pass"
         );
     }
@@ -254,13 +308,12 @@ mod tests {
         let sha1 = create_commit(&repo_path, "feat: add feature");
 
         assert!(
-            run_check(
-                Some("conventional-commits"),
-                Some(&repo_path),
-                Some(&base_sha),
-                Some(&sha1),
-                None,
-            ),
+            Runner::new()
+                .check("conventional-commits")
+                .repo_path(&repo_path)
+                .base(&base_sha)
+                .head(&sha1)
+                .run_check(),
             "Expected conventional-commits check to pass"
         );
     }
@@ -280,14 +333,11 @@ mod tests {
         let base_sha = create_commit(&repo_path, "initial");
 
         // Using the same SHA for base and head should result in no commits and fail
-        let output = run(
-            None,
-            Some(&repo_path),
-            Some(&base_sha),
-            Some(&base_sha),
-            None,
-            false,
-        );
+        let output = Runner::new()
+            .repo_path(&repo_path)
+            .base(&base_sha)
+            .head(&base_sha)
+            .run();
         assert!(
             !output.status.success(),
             "Expected failure with empty commit range"
@@ -309,13 +359,11 @@ mod tests {
     #[test]
     fn test_invalid_repository_path() {
         assert!(
-            !run_check(
-                None,
-                Some("/nonexistent/repo/path"),
-                Some("abc123"),
-                Some("def456"),
-                None,
-            ),
+            !Runner::new()
+                .repo_path("/nonexistent/repo/path")
+                .base("abc123")
+                .head("def456")
+                .run_check(),
             "Expected check to fail with invalid repository path"
         );
     }
@@ -335,13 +383,12 @@ mod tests {
         let _sha1 = create_commit(&repo_path, message);
 
         assert!(
-            run_check(
-                Some("all"),
-                Some(&repo_path),
-                Some(&base),
-                Some("HEAD"),
-                None
-            ),
+            Runner::new()
+                .check("all")
+                .repo_path(&repo_path)
+                .base(&base)
+                .head("HEAD")
+                .run_check(),
             "Expected check to pass with HEAD reference"
         );
     }
@@ -363,13 +410,12 @@ mod tests {
         let _sha2 = create_commit(&repo_path, message2);
 
         assert!(
-            run_check(
-                Some("all"),
-                Some(&repo_path),
-                Some("HEAD~2"),
-                Some("HEAD"),
-                None
-            ),
+            Runner::new()
+                .check("all")
+                .repo_path(&repo_path)
+                .base("HEAD~2")
+                .head("HEAD")
+                .run_check(),
             "Expected check to pass with HEAD~2 and HEAD references"
         );
     }
@@ -397,7 +443,11 @@ mod tests {
             &["update-ref", "refs/remotes/origin/main", &published],
         );
 
-        let output = run(None, Some(&repo_path), None, Some("HEAD"), None, true);
+        let output = Runner::new()
+            .repo_path(&repo_path)
+            .head("HEAD")
+            .not_on_remotes()
+            .run();
         let stdout = String::from_utf8_lossy(&output.stdout);
 
         assert!(output.status.success(), "Expected checks to pass");
@@ -427,7 +477,11 @@ mod tests {
             &["update-ref", "refs/remotes/origin/main", &head],
         );
 
-        let output = run(None, Some(&repo_path), None, Some("HEAD"), None, true);
+        let output = Runner::new()
+            .repo_path(&repo_path)
+            .head("HEAD")
+            .not_on_remotes()
+            .run();
         let stdout = String::from_utf8_lossy(&output.stdout);
 
         assert!(output.status.success(), "Expected a clean pass");
@@ -448,13 +502,10 @@ mod tests {
         std::fs::write(&file_path, message).expect("Failed to write message file");
 
         assert!(
-            run_check(
-                Some("all"),
-                None,
-                None,
-                None,
-                Some(file_path.to_str().unwrap())
-            ),
+            Runner::new()
+                .check("all")
+                .message_file(file_path.to_str().unwrap())
+                .run_check(),
             "Expected all checks to pass with message file"
         );
     }
@@ -466,13 +517,10 @@ mod tests {
         std::fs::write(&file_path, "WIP add feature").expect("Failed to write message file");
 
         assert!(
-            !run_check(
-                Some("wip-fixup"),
-                None,
-                None,
-                None,
-                Some(file_path.to_str().unwrap())
-            ),
+            !Runner::new()
+                .check("wip-fixup")
+                .message_file(file_path.to_str().unwrap())
+                .run_check(),
             "Expected WIP check to fail"
         );
     }
@@ -480,13 +528,10 @@ mod tests {
     #[test]
     fn test_message_file_nonexistent() {
         assert!(
-            !run_check(
-                Some("all"),
-                None,
-                None,
-                None,
-                Some("/nonexistent/path/COMMIT_EDITMSG")
-            ),
+            !Runner::new()
+                .check("all")
+                .message_file("/nonexistent/path/COMMIT_EDITMSG")
+                .run_check(),
             "Expected failure with nonexistent message file"
         );
     }
@@ -499,13 +544,10 @@ mod tests {
             .expect("Failed to write message file");
 
         assert!(
-            !run_check(
-                Some("all"),
-                None,
-                None,
-                None,
-                Some(file_path.to_str().unwrap())
-            ),
+            !Runner::new()
+                .check("all")
+                .message_file(file_path.to_str().unwrap())
+                .run_check(),
             "Expected failure with empty commit message"
         );
     }
